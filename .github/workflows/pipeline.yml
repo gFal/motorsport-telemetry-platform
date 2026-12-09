@@ -101,14 +101,16 @@ jobs:
 
       - name: kubeconform 
         run: |
+          run: |
           curl -fsSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
-          # CRD schemas (e.g. External Secrets) come from the community catalog; unknown kinds are skipped.
-          for o in prod ci; do
-            echo "== $o"
+          # CRD schemas (External Secrets, Prometheus Operator) from the community catalog; unknown kinds are skipped.
+          # Includes the monitoring add-on manifests (applied manually, validated here).
+          for f in rendered/prod.yaml rendered/ci.yaml k3s/cluster-addons/monitoring/*.yaml; do
+            echo "== $f"
             ./kubeconform -strict -summary \
               -schema-location default \
               -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-              -ignore-missing-schemas "rendered/$o.yaml"
+              -ignore-missing-schemas "$f"
           done
 
       - name: e2e suite compiles
