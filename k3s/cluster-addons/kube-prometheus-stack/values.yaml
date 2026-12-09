@@ -1,0 +1,180 @@
+# kube-prometheus-stack: Helm values for release "kps" (chart prometheus-community/kube-prometheus-stack, version in k3s/cluster-addons/versions.conf).
+# Cluster add-on, applied with scripts/monitoring-addons.sh kps 
+# Placement: all components on the server node - only node-exporter runs on the agent.
+# Credentials: none in this file - mounted from Secrets synced by External Secrets.
+
+# Object names kps-* - the release must also be named "kps" (Grafana subchart: kps-grafana).
+
+fullnameOverride: kps
+
+# Default rules
+# Disable rules and targets for control-plane components that k3s does not expose (embedded scheduler, controller-manager, kube-proxy - kine instead of etcd).
+defaultRules:
+  create: true
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeProxy: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    windows: false
+
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeEtcd:
+  enabled: false
+# Remaining targets: API server, kubelet (including cAdvisor), CoreDNS.
+
+# Prometheus Operator
+prometheusOperator:
+  nodeSelector:
+    kubernetes.io/hostname: ubuntu
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { memory: 192Mi }
+  admissionWebhooks:
+    patch:
+      nodeSelector:
+        kubernetes.io/hostname: ubuntu
+
+# Prometheus
+prometheus:
+  prometheusSpec:
+    nodeSelector:
+      kubernetes.io/hostname: ubuntu
+    resources:
+      requests: { cpu: 100m, memory: 512Mi }
+      limits: { memory: 1536Mi }
+
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+
+    # Select monitors and rules from all namespaces regardless of Helm release labels. 
+    # The application's own live in k3s/components/monitoring.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    scrapeConfigSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+
+    # Retention by time and size, whichever is reached first applies.
+    # SLO windows - 3 GiB leaves WAL and compaction headroom on the 4 Gi volume.
+    retention: 15d
+    retentionSize: 3GiB
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 4Gi
+
+    externalLabels:
+      cluster: motorsport
+    # Base URL for alert source links - reached through the SSH tunnel.
+    externalUrl: http://localhost:9090
+
+# Alertmanager
+alertmanager:
+  alertmanagerSpec:
+    nodeSelector:
+      kubernetes.io/hostname: ubuntu
+    resources:
+      requests: { cpu: 10m, memory: 48Mi }
+      limits: { memory: 128Mi }
+    externalUrl: http://localhost:9093
+    # Persists silences and the notification log.
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 1Gi
+
+# Grafana
+grafana:
+  nodeSelector:
+    kubernetes.io/hostname: ubuntu
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 512Mi }
+
+  # Admin credentials from Secret grafana-admin (External Secrets).
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+
+  persistence:
+    enabled: true
+    type: pvc
+    storageClassName: local-path
+    accessModes: ["ReadWriteOnce"]
+    size: 1Gi
+  deploymentStrategy:
+    type: Recreate                      # RWO volume: no overlap between pods
+
+  defaultDashboardsTimezone: browser
+
+  grafana.ini:
+    server:
+      root_url: http://localhost:3000   # SSH tunnel address
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+      check_for_plugin_updates: false
+    users:
+      allow_sign_up: false
+    auth.anonymous:
+      enabled: false
+    security:
+      disable_gravatar: true
+      cookie_samesite: lax
+    log:
+      mode: console
+    log.console:
+      format: json                     # level extracted by Alloy
+    dashboards:
+      min_refresh_interval: 10s
+
+  sidecar:
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+      limits: { memory: 128Mi }
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+      # Folder from the ConfigMap annotation grafana_folder.
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+        allowUiUpdates: false         # dashboards are managed in git
+
+# kube-state-metrics and node-exporter
+kube-state-metrics:
+  nodeSelector:
+    kubernetes.io/hostname: ubuntu
+  resources:
+    requests: { cpu: 10m, memory: 48Mi }
+    limits: { memory: 128Mi }
+
+# DaemonSet: one pod per node, including the agent (no nodeSelector).
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 24Mi }
+    limits: { memory: 64Mi }
+  prometheus:
+    monitor:
+      # Add the node name as `node` (instance is <node-ip>:9100) for joins and inhibition.
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node

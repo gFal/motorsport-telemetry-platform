@@ -1,0 +1,7 @@
+# Namespace for the observability stack. Cluster add-on, applied with kubectl.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    app.kubernetes.io/part-of: motorsport-observability
